@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BARIŞ RUN - Kesin Çözüm</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+        body { margin: 0; padding: 0; display: flex; justify-content: center; align-items: center; height: 100vh; background-color: #111; font-family: 'Press Start 2P', cursive; overflow: hidden; touch-action: none; }
+        #gameContainer { position: relative; border: 4px solid #fff; box-shadow: 0 0 20px rgba(255,255,255,0.2); }
+        canvas { display: block; background-color: #87CEEB; }
+        .screen { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); text-align: center; background: rgba(255, 255, 255, 0.9); padding: 25px; border: 4px solid #000; z-index: 100; min-width: 320px; pointer-events: none; }
+        .hidden { display: none !important; }
+        h1 { font-size: 20px; margin-bottom: 15px; }
+    </style>
+</head>
+<body>
+
+<div id="gameContainer">
+    <canvas id="gameCanvas" width="900" height="500"></canvas>
+    
+    <div id="startScreen" class="screen">
+        <h1>BARIS RUN</h1>
+        <p style="font-size:10px;">ZIPLAMAK VE SÜZÜLMEK İÇİN<br>BOŞLUK TUŞUNA BASILI TUT</p>
+    </div>
+
+    <div id="gameOverScreen" class="screen hidden">
+        <h1 style="color:red;">OYUN BiTTi</h1>
+        <p id="finalScoreText" style="margin:10px 0;">SKOR: 0</p>
+        <p id="finalAwardsText" style="color:green; margin-bottom:15px;">ÖDÜL: 0</p>
+        <p style="font-size:10px;">TEKRAR DENEMEK İÇİN BOŞLUK</p>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // --- GÖRSELLER ---
+    const imgBg = new Image(); imgBg.src = 'background.png';
+    const imgBaris = new Image(); imgBaris.src = 'baris_icon.png';
+    const imgJump = new Image(); imgJump.src = 'baris_jump.png';
+    const awardImgs = ['dolar.png', 'altin.png', 'euro.png'].map(src => { let i = new Image(); i.src = src; return i; });
+    const obsImgs = ['avea.png', 'telsim.png', 'alcatel.png', 'aria.png', 'motorola.png'].map(src => { let i = new Image(); i.src = src; return i; });
+
+    // --- SESLER (Hata vermemesi için korumalı) ---
+    const jumpSound = new Audio('correct.mp3');
+    const failSound = new Audio('wrong.mp3');
+
+    // --- DEĞİŞKENLER ---
+    let gameRunning = false;
+    let score = 0;
+    let awards = 0;
+    let gameSpeed = 6;
+    let frame = 0;
+    let obstacles = [];
+    let items = [];
+    let bgX = 0;
+    let isPressing = false;
+
+    const player = {
+        x: 80,
+        y: 360,
+        w: 120,
+        h: 120,
+        dy: 0,
+        jumpPower: -17,
+        gravity: 0.8,
+        floatGravity: 0.35, // Süzülme etkisi
+        grounded: false,
+        get groundY() { return canvas.height - this.h - 20; },
+
+        update() {
+            // Süzülme mekaniği
+            let currentGravity = (isPressing && this.dy < 0) ? this.floatGravity : this.gravity;
+            this.dy += currentGravity;
+            this.y += this.dy;
+
+            // Zemin çarpışması
+            if (this.y > this.groundY) {
+                this.y = this.groundY;
+                this.dy = 0;
+                this.grounded = true;
+            } else {
+                this.grounded = false;
+            }
+        },
+
+        draw() {
+            let img = this.grounded ? imgBaris : imgJump;
+            if (img.complete) {
+                ctx.drawImage(img, this.x, this.y, this.w, this.h);
+            } else {
+                ctx.fillStyle = "blue";
+                ctx.fillRect(this.x, this.y, this.w, this.h);
+            }
+        }
+    };
+
+    function spawnStuff() {
+        if (frame % 120 === 0) {
+            let img = obsImgs[Math.floor(Math.random() * obsImgs.length)];
+            obstacles.push({ x: canvas.width, y: canvas.height - 100, w: 80, h: 80, img: img });
+        }
+        if (frame % 180 === 0) {
+            let img = awardImgs[Math.floor(Math.random() * awardImgs.length)];
+            items.push({ x: canvas.width, y: 100 + Math.random() * 150, w: 50, h: 50, img: img });
+        }
+    }
+
+    function updateEntities() {
+        // Engeller
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+            let o = obstacles[i];
+            o.x -= gameSpeed;
+            ctx.drawImage(o.img, o.x, o.y, o.w, o.h);
+
+            // Çarpışma (Hassas ayar)
+            if (player.x + 30 < o.x + o.w - 20 && player.x + player.w - 30 > o.x + 20 &&
+                player.y + 20 < o.y + o.h && player.y + player.h > o.y + 20) {
+                endGame();
+            }
+            if (o.x + o.w < 0) { obstacles.splice(i, 1); score++; }
+        }
+
+        // Ödüller
+        for (let i = items.length - 1; i >= 0; i--) {
+            let it = items[i];
+            it.x -= gameSpeed;
+            ctx.drawImage(it.img, it.x, it.y, it.w, it.h);
+
+            if (player.x < it.x + it.w && player.x + player.w > it.x &&
+                player.y < it.y + it.h && player.y + player.h > it.y) {
+                awards++;
+                items.splice(i, 1);
+                jumpSound.currentTime = 0; jumpSound.play().catch(()=>{});
+            }
+            if (it.x + it.w < 0) items.splice(i, 1);
+        }
+    }
+
+    function gameLoop() {
+        if (!gameRunning) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Arka Plan
+        bgX -= gameSpeed * 0.5;
+        if (bgX <= -canvas.width) bgX = 0;
+        if (imgBg.complete) {
+            ctx.drawImage(imgBg, bgX, 0, canvas.width, canvas.height);
+            ctx.drawImage(imgBg, bgX + canvas.width, 0, canvas.width, canvas.height);
+        }
+
+        // Zemin
+        ctx.fillStyle = "#333";
+        ctx.fillRect(0, canvas.height - 20, canvas.width, 20);
+
+        player.update();
+        player.draw();
+        spawnStuff();
+        updateEntities();
+
+        // UI
+        ctx.fillStyle = "white";
+        ctx.font = "16px 'Press Start 2P'";
+        ctx.fillText(`SKOR: ${score}`, 20, 40);
+        ctx.fillStyle = "yellow";
+        ctx.fillText(`ODUL: ${awards}`, 20, 75);
+
+        frame++;
+        if (score > 0 && score % 10 === 0) gameSpeed += 0.01;
+        requestAnimationFrame(gameLoop);
+    }
+
+    function handleInput(type) {
+        if (!gameRunning) {
+            resetGame();
+        } else if (player.grounded && type === "down") {
+            player.dy = player.jumpPower;
+            player.grounded = false;
+        }
+        isPressing = (type === "down");
+    }
+
+    window.addEventListener('keydown', e => { if(e.code === 'Space') handleInput("down"); });
+    window.addEventListener('keyup', e => { if(e.code === 'Space') handleInput("up"); });
+    window.addEventListener('mousedown', () => handleInput("down"));
+    window.addEventListener('mouseup', () => handleInput("up"));
+
+    function resetGame() {
+        score = 0; awards = 0; gameSpeed = 6; frame = 0;
+        obstacles = []; items = [];
+        player.y = player.groundY; player.dy = 0;
+        document.getElementById('startScreen').classList.add('hidden');
+        document.getElementById('gameOverScreen').classList.add('hidden');
+        gameRunning = true;
+        gameLoop();
+    }
+
+    function endGame() {
+        gameRunning = false;
+        failSound.play().catch(()=>{});
+        document.getElementById('finalScoreText').innerText = "SKOR: " + score;
+        document.getElementById('finalAwardsText').innerText = "ÖDÜL: " + awards;
+        document.getElementById('gameOverScreen').classList.remove('hidden');
+    }
+</script>
+</body>
+</html>
